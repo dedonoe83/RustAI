@@ -225,6 +225,14 @@ pub fn route(request: &str) -> Vec<ToolGroup> {
     groups
 }
 
+/// OpenAI tool schemas filtered by an agent's explicit tool allowlist.
+pub fn tool_schemas_for_agent(groups: &[ToolGroup], allowed: &[String]) -> Vec<Value> {
+    let all = tool_schemas(groups);
+    all.into_iter().filter(|schema| {
+        schema["function"]["name"].as_str().is_some_and(|name| allowed.iter().any(|a| a == name))
+    }).collect()
+}
+
 /// OpenAI tool schemas for the selected groups.
 pub fn tool_schemas(groups: &[ToolGroup]) -> Vec<Value> {
     let mut names: Vec<&str> = groups
@@ -273,6 +281,15 @@ fn schema_for(name: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_schema_contains_only_allowed_tools() {
+        let groups = vec![ToolGroup::FileRead, ToolGroup::FileWrite];
+        let allowed = vec!["read_file".to_string()];
+        let schemas = tool_schemas_for_agent(&groups, &allowed);
+        assert_eq!(schemas.len(), 1);
+        assert_eq!(schemas[0]["function"]["name"], "read_file");
+    }
 
     #[test]
     fn simple_chat_selects_nothing() {
