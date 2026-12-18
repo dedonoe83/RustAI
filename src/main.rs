@@ -1,3 +1,4 @@
+mod agents;
 mod aum;
 mod config;
 mod history;
@@ -26,6 +27,7 @@ fn main() {
     let profile = ProfileStore::load(&cfg.data_dir.join("user_profile.json"));
     let mut engine = tools::Engine::new(cfg.clone(), hist.clone(), profile.clone());
     let mut skills = skills::SkillSet::load(&cfg.workspace.join("skills"));
+    let mut agents = agents::AgentRegistry::load(&cfg.workspace.join("agents"));
 
     println!("RustAI assistant. /help for commands, /quit to exit.");
 
@@ -48,12 +50,12 @@ fn main() {
                 "quit" | "exit" => break,
                 "help" => print_help(),
                 "skills" => {
-                    if rest.trim() == "skills reload" || rest.trim() == "skills" {
-                        skills = skills::SkillSet::load(&cfg.workspace.join("skills"));
-                        println!("Loaded skills:\n{}", skills.names());
-                    } else {
-                        println!("Usage: /skills [reload]");
-                    }
+                    skills = skills::SkillSet::load(&cfg.workspace.join("skills"));
+                    println!("Loaded relevant skill library ({} available):\n{}", skills.items.len(), skills.names());
+                }
+                "agents" => {
+                    agents = agents::AgentRegistry::load(&cfg.workspace.join("agents"));
+                    println!("Loaded agent profiles:\n{}", agents.names());
                 }
                 "clear" => {
                     hist.clear_file();
@@ -90,21 +92,47 @@ fn main() {
         }
 
         let groups = router::route(&input);
-        let reply = match llm.turn(
-            &hist.recent(16),
-            &profile.personalization_context(),
-            &skills.prompt_context(),
-            &groups,
-            &mut engine,
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                let msg = format!("I could not complete that request: {e}");
-                println!("assistant> {msg}");
-                hist.append("assistant", &msg);
-                continue;
+        let team = agents.select_team(&input);
+        let selected = if team.is_empty() {
+            vec![agents::Agent {
+                name: "general-assistant".into(), description: "General assistant".into(),
+                keywords: Vec::new(), tools: default_agent_tools(),
+                instructions: "Handle general user requests carefully and directly.".into(),
+            }]
+        } else { team };
+        let mut handoff_messages = hist.recent(16);
+        let skill_context = skills.selected_context(&input);
+        let agent_context = selected.iter().map(|a| format!("- {}: {}", a.name, a.description)).collect::<Vec<_>>().join("\n");
+        let mut reply = String::new();
+        for (agent_index, agent) in selected.iter().enumerate() {
+            println!("[agent {}/{}] {}", agent_index + 1, selected.len(), agent.name);
+            let mut active_agent = agent.clone();
+            if agent_index > 0 {
+                active_agent.tools.retain(|tool| matches!(tool.as_str(), "list_files" | "search_files" | "read_file" | "web_search" | "browse_page" | "list_saved_preferences" | "search_chat_history"));
+                active_agent.instructions.push_str("\nReview the preceding specialist handoff. Validate or improve it using only your remaining read-only tools. Do not repeat completed actions or claim to have changed anything.");
             }
-        };
+            match llm.turn(
+                &handoff_messages,
+                &profile.personalization_context(),
+                &active_agent,
+                &agent_context,
+                &skill_context,
+                &groups,
+                &mut engine,
+            ) {
+                Ok(result) => {
+                    reply = result;
+                    if selected.len() > 1 {
+                        handoff_messages.push(serde_json::json!({"role":"assistant", "content":format!("Handoff from {}: {}", agent.name, reply)}));
+                        handoff_messages.push(serde_json::json!({"role":"user", "content":"Review the previous agent's handoff for this same task. Continue only where useful, use read-only tools, and do not repeat completed changes."}));
+                    }
+                }
+                Err(e) => {
+                    reply = format!("I could not complete that request with {}: {e}", agent.name);
+                    break;
+                }
+            }
+        }
         println!("assistant> {reply}");
         hist.append("assistant", &reply);
     }
@@ -154,8 +182,13 @@ fn direct_terminal_cat(input: &str, engine: &tools::Engine) -> Option<String> {
     Some(engine.show_file_in_terminal(&target.to_string_lossy()))
 }
 
+fn default_agent_tools() -> Vec<String> {
+    ["list_files", "search_files", "read_file", "write_file", "create_folder", "move_path", "delete_path", "run_command", "open_app", "show_file_in_terminal", "web_search", "browse_page", "download_file", "upload_file", "remember_preference", "list_saved_preferences", "search_chat_history"]
+        .iter().map(|name| name.to_string()).collect()
+}
+
 fn print_help() {
     println!(
-        "Commands:\n  /help            show this help\n  /skills          list and reload skills\n  /skills reload   reload skill files\n  /remember <text> save a preference\n  /memories        list saved memories\n  /forget <n>      remove memory n\n  /clear           clear saved chat history\n  /quit            exit"
+        "Commands:\n  /help            show this help\n  /agents          list and reload specialist agents\n  /skills          list and reload skill packs\n  /remember <text> save a preference\n  /memories        list saved memories\n  /forget <n>      remove memory n\n  /clear           clear saved chat history\n  /quit            exit"
     );
 }
