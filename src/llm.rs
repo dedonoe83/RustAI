@@ -1,5 +1,6 @@
 use crate::config::Config;
-use crate::router::{tool_schemas, ToolGroup};
+use crate::agents::Agent;
+use crate::router::{tool_schemas_for_agent, ToolGroup};
 use crate::tools::Engine;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -37,12 +38,14 @@ impl LlmClient {
         &self,
         recent: &[Value],
         personalization: &str,
+        agent: &Agent,
+        agents: &str,
         skills: &str,
         groups: &[ToolGroup],
         engine: &mut Engine,
     ) -> Result<String, String> {
-        let schemas = tool_schemas(groups);
-        let system = format!("{}\n\n{}\n\n{}", system_prompt(), personalization, skills);
+        let schemas = tool_schemas_for_agent(groups, &agent.tools);
+        let system = format!("{}\n\n{}\n\n## Active agent: {}\n{}\n\n{}\n\n{}", system_prompt(), personalization, agent.name, agent.instructions, agents, skills);
 
         let mut messages = vec![json!({"role": "system", "content": system})];
         messages.extend_from_slice(recent);
@@ -84,7 +87,7 @@ impl LlmClient {
                 let args_raw = call["function"]["arguments"].as_str().unwrap_or("{}");
                 let args: Value = serde_json::from_str(args_raw).unwrap_or(json!({}));
                 let id = call["id"].as_str().unwrap_or("call");
-                let result = engine.dispatch(name, &args);
+                let result = engine.dispatch_limited(name, &args, &agent.tools);
                 messages.push(json!({
                     "role": "tool",
                     "tool_call_id": id,
