@@ -59,6 +59,14 @@ impl Engine {
         }
     }
 
+    /// Dispatch with a per-agent allowlist, enforcing permissions at execution time.
+    pub fn dispatch_limited(&mut self, name: &str, args: &Value, allowed: &[String]) -> String {
+        if !allowed.iter().any(|tool| tool == name) {
+            return format!("Agent permission denied: `{name}` is not in this agent's tool allowlist.");
+        }
+        self.dispatch(name, args)
+    }
+
     /// Fuzzy terminal display: plural/extension-less names match a single file.
     pub fn show_file_in_terminal(&self, path: &str) -> String {
         let resolved =
