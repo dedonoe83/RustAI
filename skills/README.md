@@ -1,13 +1,14 @@
 # RustAI skills
 
-Add one skill per folder. Copy `_template` and rename the copied folder, then edit its `SKILL.md`. For example:
+Add one skill per folder under `skills/`, with a `SKILL.md` file. Each file should start with a one-line description and comma-separated keywords:
 
-```text
-skills/
-  _template/SKILL.md
-  my-workflow/SKILL.md
+```markdown
+# Skill title
+Description: What this skill helps with.
+Keywords: request terms, related phrase
+
+## Instructions
+Specific steps and boundaries for the skill.
 ```
 
-Use plain Markdown. Describe when the skill applies and the steps RustAI should follow. Skills are included in the assistant instructions for each user turn. Run `/skills` to reload and list them; adding a folder does not require recompiling RustAI.
-
-Keep skills focused and concise. Do not put passwords, API keys, or other secrets in skill files.
+RustAI scores keywords and description terms against the current request, then includes only the top three matching skills. This keeps unrelated instructions out of the model context. Use `/skills` to reload and list the library; adding or editing skills does not require recompiling. Keep instructions focused and never include passwords, API keys, or other secrets.
